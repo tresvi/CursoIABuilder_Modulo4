@@ -45,7 +45,16 @@ import {
   type FilterConfig,
   type FilterKind,
 } from "../api/filterApi";
-import { getStudy, saveStudy, type SavedStudy } from "../api/studyApi";
+import {
+  deleteStudy,
+  getStudy,
+  getStudyById,
+  listStudies,
+  saveStudy,
+  type SavedStudy,
+  type StudySummary,
+} from "../api/studyApi";
+import { StudyHistoryMenu } from "../components/StudyHistoryMenu";
 import { exportXlsx, importXlsx } from "../api/excelApi";
 import { downloadCsv } from "../signal/csvExport";
 import { ApiRequestError } from "../api/client";
@@ -74,6 +83,7 @@ export function MainPage() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [savedStudy, setSavedStudy] = useState<SavedStudy | null>(null);
+  const [studies, setStudies] = useState<StudySummary[]>([]);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const working: Signal | null = useMemo(
@@ -308,11 +318,15 @@ export function MainPage() {
       markers: markers.markers,
       filter: activeFilter,
       crop: derivation.crop,
+      name: fileName ?? undefined,
     };
     try {
-      const savedAt = await saveStudy(study);
+      const saved = await saveStudy(study);
       clearDirty();
-      setSaveStatus(`Guardado ${new Date(savedAt).toLocaleTimeString()}`);
+      setSaveStatus(
+        `Guardado "${saved.name}" ${new Date(saved.savedAt).toLocaleTimeString()}`
+      );
+      void refreshStudies();
     } catch (e) {
       setSaveStatus(
         e instanceof ApiRequestError
@@ -322,8 +336,17 @@ export function MainPage() {
     }
   }
 
-  // Detecta si hay un estudio guardado (RF-021) SIN aplicarlo: la app arranca
-  // siempre en el estado vacío y ofrece restaurarlo con un botón explícito.
+  // Recarga el historial de estudios guardados (sin señales: liviano).
+  async function refreshStudies() {
+    try {
+      setStudies(await listStudies());
+    } catch {
+      /* sin backend: el historial queda vacío */
+    }
+  }
+
+  // Detecta si hay estudios guardados (RF-021) SIN aplicarlos: la app arranca
+  // siempre en el estado vacío y ofrece restaurar el último o elegir del historial.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -333,6 +356,12 @@ export function MainPage() {
       } catch {
         /* sin backend o sin estudio: se inicia vacío */
       }
+      try {
+        const list = await listStudies();
+        if (!cancelled) setStudies(list);
+      } catch {
+        /* sin backend: el historial queda vacío */
+      }
     })();
     return () => {
       cancelled = true;
@@ -340,11 +369,9 @@ export function MainPage() {
     // Solo al montar.
   }, []);
 
-  // Restaura el estudio guardado a pedido: reconstruye original, re-aplica el
+  // Restaura un estudio guardado a pedido: reconstruye original, re-aplica el
   // filtro (vía backend) y el recorte.
-  async function handleRestoreStudy() {
-    if (!savedStudy) return;
-    const study = savedStudy;
+  async function restoreStudy(study: SavedStudy) {
     const original = createSignal(study.signal.samples);
     let d = initDerivation(original);
     if (study.filter) {
@@ -361,8 +388,37 @@ export function MainPage() {
     if (study.filter) setFilterType(study.filter.type);
     markers.reset(study.markers);
     clearDirty();
-    setFileName("Estudio guardado");
+    setFileName(study.name ?? "Estudio guardado");
     setSaveStatus("Estudio restaurado");
+  }
+
+  async function handleRestoreStudy() {
+    if (savedStudy) await restoreStudy(savedStudy);
+  }
+
+  // Restaura un estudio elegido del historial.
+  async function handleRestoreFromHistory(id: number) {
+    try {
+      const study = await getStudyById(id);
+      if (study) await restoreStudy(study);
+      else {
+        setSaveStatus("Ese estudio ya no existe.");
+        void refreshStudies();
+      }
+    } catch {
+      setSaveStatus("No se pudo restaurar el estudio.");
+    }
+  }
+
+  // Borra un estudio del historial (la confirmación la pide el menú).
+  async function handleDeleteStudy(id: number) {
+    try {
+      await deleteStudy(id);
+    } catch {
+      setSaveStatus("No se pudo borrar el estudio.");
+    }
+    if (savedStudy?.id === id) setSavedStudy(null);
+    void refreshStudies();
   }
 
   return (
@@ -520,6 +576,12 @@ export function MainPage() {
                 Restaurar último estudio
               </Button>
             )}
+            <StudyHistoryMenu
+              studies={studies}
+              onRestore={(id) => void handleRestoreFromHistory(id)}
+              onDelete={(id) => void handleDeleteStudy(id)}
+              align="center"
+            />
           </div>
         </div>
       )}

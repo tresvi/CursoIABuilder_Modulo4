@@ -5,20 +5,26 @@ namespace ECGViewer.Api.Endpoints;
 
 public static class StudyEndpoints
 {
-    /// <summary>GET/PUT /api/study — restaura/guarda el estudio único (RF-15/21).</summary>
+    private static IResult NotFound(string message) =>
+        Results.NotFound(new ErrorResponse(new ApiError(ErrorCodes.NotFound, message)));
+
+    /// <summary>
+    /// Historial de estudios guardados:
+    /// - GET    /api/study          → el estudio más reciente (compatibilidad).
+    /// - PUT    /api/study          → agrega un estudio nuevo al historial.
+    /// - GET    /api/studies        → lista (id, nombre, fecha, muestras), más reciente primero.
+    /// - GET    /api/studies/{id}   → restaura un estudio puntual.
+    /// - DELETE /api/studies/{id}   → lo borra del historial.
+    /// </summary>
     public static void MapStudyEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet(
             "/api/study",
             (StudyRepository repo) =>
             {
-                var study = repo.Get();
+                var study = repo.GetLatest();
                 return study is null
-                    ? Results.NotFound(
-                        new ErrorResponse(
-                            new ApiError(ErrorCodes.NotFound, "No hay ningún estudio guardado.")
-                        )
-                    )
+                    ? NotFound("No hay ningún estudio guardado.")
                     : Results.Ok(study);
             }
         );
@@ -34,9 +40,28 @@ public static class StudyEndpoints
                         )
                     );
 
-                var savedAt = repo.Save(study);
-                return Results.Ok(new SaveStudyResponse(savedAt));
+                var saved = repo.Save(study);
+                return Results.Ok(new SaveStudyResponse(saved.Id, saved.Name, saved.SavedAt));
             }
+        );
+
+        app.MapGet("/api/studies", (StudyRepository repo) => Results.Ok(repo.List()));
+
+        app.MapGet(
+            "/api/studies/{id:long}",
+            (long id, StudyRepository repo) =>
+            {
+                var study = repo.Get(id);
+                return study is null
+                    ? NotFound($"No existe el estudio {id}.")
+                    : Results.Ok(study);
+            }
+        );
+
+        app.MapDelete(
+            "/api/studies/{id:long}",
+            (long id, StudyRepository repo) =>
+                repo.Delete(id) ? Results.NoContent() : NotFound($"No existe el estudio {id}.")
         );
     }
 }
