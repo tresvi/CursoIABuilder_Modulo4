@@ -67,10 +67,16 @@ public record StudyDto(
     IReadOnlyList<MarkerDto> Markers,
     FilterConfigDto? Filter,
     CropDto? Crop,
-    DateTimeOffset? SavedAt = null
+    DateTimeOffset? SavedAt = null,
+    string? Name = null,
+    long? Id = null
 );
 
-public record SaveStudyResponse(DateTimeOffset SavedAt);
+/// <summary>Respuesta de guardar: el estudio queda agregado al historial con este id.</summary>
+public record SaveStudyResponse(long Id, string Name, DateTimeOffset SavedAt);
+
+/// <summary>Entrada del historial de estudios (sin la señal, para listar liviano).</summary>
+public record StudySummary(long Id, string Name, DateTimeOffset SavedAt, int SampleCount);
 
 /// <summary>Formato uniforme de error de la API (contracts/api.md).</summary>
 public record ApiError(string Code, string Message);

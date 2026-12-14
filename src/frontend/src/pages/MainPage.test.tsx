@@ -10,7 +10,12 @@ import { ApiRequestError } from "../api/client";
 // Evita llamadas de red en los tests y permite espiar el guardado.
 vi.mock("../api/studyApi", () => ({
   getStudy: vi.fn(() => Promise.resolve(null)),
-  saveStudy: vi.fn(() => Promise.resolve(new Date().toISOString())),
+  saveStudy: vi.fn(() =>
+    Promise.resolve({ id: 1, name: "f.csv", savedAt: new Date().toISOString() })
+  ),
+  listStudies: vi.fn(() => Promise.resolve([])),
+  getStudyById: vi.fn(() => Promise.resolve(null)),
+  deleteStudy: vi.fn(() => Promise.resolve()),
 }));
 
 // Evita llamadas de red al aplicar un filtro: devuelve la señal sin cambios
@@ -75,6 +80,7 @@ function csvFile(name: string, content: string): File {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(studyApi.getStudy).mockResolvedValue(null);
+  vi.mocked(studyApi.listStudies).mockResolvedValue([]);
   vi.mocked(spectrumApi.computeSpectrum).mockResolvedValue([
     { frequency: 0, power: 0.1 },
   ]);
@@ -302,6 +308,38 @@ describe("MainPage — integración US1 + US2", () => {
     // recién al presionar "Guardar" se persiste
     fireEvent.click(screen.getByTestId("save-btn"));
     await waitFor(() => expect(studyApi.saveStudy).toHaveBeenCalledTimes(1));
+    // Se guarda con el nombre del archivo y luego se recarga el historial.
+    expect(vi.mocked(studyApi.saveStudy).mock.calls[0][0].name).toBe("f.csv");
+    await waitFor(() => expect(studyApi.listStudies).toHaveBeenCalledTimes(2));
+  });
+
+  it("historial: elegir un estudio guardado lo restaura (feature 007)", async () => {
+    vi.mocked(studyApi.listStudies).mockResolvedValue([
+      { id: 7, name: "Paciente A", savedAt: "2026-12-01T10:00:00Z", sampleCount: 2 },
+      { id: 3, name: "Paciente B", savedAt: "2026-11-30T10:00:00Z", sampleCount: 2 },
+    ]);
+    vi.mocked(studyApi.getStudyById).mockResolvedValue({
+      id: 3,
+      name: "Paciente B",
+      signal: { samples: [{ t: 0, v: 0.1 }, { t: 0.004, v: 0.2 }], fs: 250 },
+      markers: [],
+      filter: null,
+      crop: null,
+    });
+    render(<MainPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Historial de estudios \(2\)/i })
+    );
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    expect(screen.queryByTestId("ecg-chart")).toBeNull();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /Paciente B/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("ecg-chart")).toBeInTheDocument()
+    );
+    expect(studyApi.getStudyById).toHaveBeenCalledWith(3);
   });
 });
 

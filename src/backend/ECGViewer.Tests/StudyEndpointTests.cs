@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using ECGViewer.Api.Models;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
 
 namespace ECGViewer.Tests;
@@ -66,6 +67,46 @@ public class StudyEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Historial_lista_restaura_por_id_y_borra()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var firstPut = await _client.PutAsJsonAsync(
+            "/api/study",
+            SampleStudy() with { Name = "Primero" },
+            Json,
+            ct
+        );
+        var first = await firstPut.Content.ReadFromJsonAsync<SaveStudyResponse>(Json, ct);
+        var secondPut = await _client.PutAsJsonAsync(
+            "/api/study",
+            SampleStudy() with { Name = "Segundo" },
+            Json,
+            ct
+        );
+        var second = await secondPut.Content.ReadFromJsonAsync<SaveStudyResponse>(Json, ct);
+        Assert.Equal("Segundo", second!.Name);
+
+        var list = await _client.GetFromJsonAsync<List<StudySummary>>("/api/studies", Json, ct);
+        Assert.Equal(new[] { "Segundo", "Primero" }, list!.Select(s => s.Name));
+
+        var byId = await _client.GetFromJsonAsync<StudyDto>(
+            $"/api/studies/{first!.Id}",
+            Json,
+            ct
+        );
+        Assert.Equal("Primero", byId!.Name);
+        Assert.Equal(first.Id, byId.Id);
+
+        var del = await _client.DeleteAsync($"/api/studies/{first.Id}", ct);
+        Assert.Equal(HttpStatusCode.NoContent, del.StatusCode);
+
+        var missing = await _client.GetAsync($"/api/studies/{first.Id}", ct);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        var delAgain = await _client.DeleteAsync($"/api/studies/{first.Id}", ct);
+        Assert.Equal(HttpStatusCode.NotFound, delAgain.StatusCode);
+    }
+
+    [Fact]
     public async Task Put_con_senal_vacia_devuelve_400()
     {
         var empty = new StudyDto(
@@ -87,6 +128,7 @@ public class StudyEndpointTests : IDisposable
     {
         _client.Dispose();
         _factory.Dispose();
+        SqliteConnection.ClearAllPools();
         if (File.Exists(_dbPath))
             File.Delete(_dbPath);
     }
